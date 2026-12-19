@@ -21,6 +21,9 @@ def _notification_data(task: Task, *, notification_id: int | None = None) -> dic
     payload = {
         "type": "task_reminder",
         "task_id": str(task.id),
+        "title": "Напоминание о задаче",
+        "body": task.title,
+        "task_title": task.title,
         "complete_action": "complete",
         "snooze_action": "snooze",
         "snooze_minutes": "10",
@@ -85,13 +88,19 @@ def _message_for_device(
     """Создаёт FCM message с high-priority и данными для lock-screen actions."""
     title = "Напоминание о задаче"
     body = task.title
+    data = _notification_data(task, notification_id=notification_id)
+    # Android draws reminder actions only for data messages. A notification
+    # payload is shown by the system tray and never reaches the app handler.
+    android = device.platform == FCMDevice.Platform.ANDROID
     return messaging.Message(
         token=device.token,
-        notification=messaging.Notification(title=title, body=body),
-        data=_notification_data(task, notification_id=notification_id),
+        notification=None if android else messaging.Notification(title=title, body=body),
+        data=data,
         android=messaging.AndroidConfig(
             priority="high",
-            notification=messaging.AndroidNotification(
+            notification=None
+            if android
+            else messaging.AndroidNotification(
                 sound="default",
                 channel_id="task_reminders",
                 click_action="OTTER_TASK_REMINDER",

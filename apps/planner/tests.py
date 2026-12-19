@@ -845,3 +845,34 @@ class RepeatWeekdaysTests(TestCase):
         cal_match = next((item for item in cal_rows if item["id"] == task_id), None)
         self.assertIsNotNone(cal_match)
         self.assertEqual(cal_match["repeat_weekdays"], [1, 2, 3, 4, 5])
+
+    @patch("apps.planner.notifications.messaging.send", return_value="message-actions")
+    @patch("apps.planner.notifications.get_firebase_app", return_value=object())
+    def test_android_reminder_is_data_only_so_app_can_add_actions(
+        self, firebase_app_mock, send_mock
+    ):
+        """Android system tray drops action buttons from notification payloads."""
+        FCMDevice.objects.create(
+            user=self.user,
+            token="push-token-actions",
+            device_id="phone-actions",
+            platform=FCMDevice.Platform.ANDROID,
+        )
+        task = Task.objects.create(
+            user=self.user,
+            title="Проверка кнопок",
+            due_at=timezone.now() + timedelta(minutes=5),
+            reminder_at=timezone.now(),
+            reminder_offset_minutes=0,
+        )
+
+        send_task_reminder(task)
+
+        message = send_mock.call_args.args[0]
+        self.assertIsNone(message.notification)
+        self.assertIsNone(message.android.notification)
+        self.assertEqual(message.android.priority, "high")
+        self.assertEqual(message.data["task_id"], str(task.id))
+        self.assertEqual(message.data["title"], "Напоминание о задаче")
+        self.assertEqual(message.data["body"], "Проверка кнопок")
+        self.assertEqual(message.data["task_title"], "Проверка кнопок")
