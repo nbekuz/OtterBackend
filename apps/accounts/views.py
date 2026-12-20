@@ -326,38 +326,47 @@ class ЗабылиПарольЗапросAPIView(APIView):
     def post(self, request):
         serializer = ForgotPasswordRequestSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        email = serializer.validated_data["email"]
+        email = serializer.validated_data["email"].strip().lower()
 
         def _create_request_and_send(user):
             code = _generate_code()
             ttl = getattr(settings, "PASSWORD_RESET_CODE_TTL_SECONDS", 600)
+            recipient = (user.email or email).strip()
             pr = PasswordResetRequest.objects.create(
                 user=user,
-                email=email,
+                email=recipient,
                 code=code,
                 expires_at=timezone.now() + timedelta(seconds=ttl),
             )
 
-            html = render_to_string("emails/password_reset.html", {"code": code, "email": email})
+            html = render_to_string(
+                "emails/password_reset.html",
+                {"code": code, "email": recipient},
+            )
             try:
                 send_mail(
                     subject="Код для сброса пароля",
                     message=f"Ваш код: {code}",
                     from_email=settings.DEFAULT_FROM_EMAIL,
-                    recipient_list=[email],
+                    recipient_list=[recipient],
                     html_message=html,
                     fail_silently=False,
                 )
             except Exception:
-                logger.exception("password_reset email failed email=%s", email)
+                logger.exception("password_reset email failed email=%s", recipient)
+                pr.delete()
                 raise
             return pr
 
-        try:
-            user = User.objects.get(email=email)
-            _create_request_and_send(user)
-        except User.DoesNotExist:
-            pass
+        user = User.objects.filter(email__iexact=email).first()
+        if user is not None:
+            try:
+                _create_request_and_send(user)
+            except Exception:
+                return Response(
+                    {"detail": "Не удалось отправить письмо с кодом. Попробуйте позже."},
+                    status=503,
+                )
 
         return Response({"detail": "Если email существует, код отправлен"}, status=200)
 
@@ -383,12 +392,14 @@ class ЗабылиПарольПроверкаКодаAPIView(APIView):
     def post(self, request):
         serializer = ForgotPasswordVerifyCodeSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        email = serializer.validated_data["email"]
-        code = serializer.validated_data["code"]
+        email = serializer.validated_data["email"].strip().lower()
+        code = serializer.validated_data["code"].strip()
 
         def _find():
             return (
-                PasswordResetRequest.objects.filter(email=email, code=code, used_at__isnull=True)
+                PasswordResetRequest.objects.filter(
+                    email__iexact=email, code=code, used_at__isnull=True
+                )
                 .order_by("-created_at")
                 .first()
             )

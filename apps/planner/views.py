@@ -760,8 +760,9 @@ class RemindersDueAPIView(APIView):
             # Aliases expected by otter-ui / otter-mobile due polling.
             row["task_id"] = task.id
             row["task"] = task.id
-            if not row.get("body"):
-                row["body"] = task.title
+            from .notifications import reminder_notification_body
+
+            row["body"] = reminder_notification_body(task)
             payload.append(row)
 
         # Side effect: push inbox/FCM if cron is late (marks delivered_at).

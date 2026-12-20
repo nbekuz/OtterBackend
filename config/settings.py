@@ -415,7 +415,7 @@ EMAIL_BACKEND = os.getenv(
     'EMAIL_BACKEND',
     'django.core.mail.backends.smtp.EmailBackend',
 )
-EMAIL_HOST = os.getenv('EMAIL_HOST', 'smtp.timeweb.ru')
+EMAIL_HOST = os.getenv('EMAIL_HOST', 'smtp.beget.com')
 EMAIL_PORT = int(os.getenv('EMAIL_PORT', '465'))
 EMAIL_USE_TLS = os.getenv('EMAIL_USE_TLS', '0').lower() in ('1', 'true', 'yes')
 EMAIL_USE_SSL = os.getenv('EMAIL_USE_SSL', '1').lower() in ('1', 'true', 'yes')

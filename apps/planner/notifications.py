@@ -11,19 +11,97 @@ from firebase_admin import messaging
 from apps.accounts.utils import get_firebase_app
 
 from .models import FCMDevice, NotificationDelivery, Task, UserNotification
+from .services import resolve_user_timezone
 
 
 logger = logging.getLogger(__name__)
 
+_MONTHS_RU = (
+    "янв.",
+    "фев.",
+    "мар.",
+    "апр.",
+    "мая",
+    "июн.",
+    "июл.",
+    "авг.",
+    "сен.",
+    "окт.",
+    "ноя.",
+    "дек.",
+)
+_PRIORITY_LABELS = {
+    Task.Priority.HIGH: "Высокий",
+    Task.Priority.MEDIUM: "Средний",
+    Task.Priority.LOW: "Низкий",
+    Task.Priority.CRITICAL: "Критичный",
+}
+
+
+def _local_due(task: Task):
+    if not task.due_at:
+        return None
+    due = task.due_at
+    tz = resolve_user_timezone(task.user)
+    if timezone.is_aware(due):
+        return due.astimezone(tz)
+    return due.replace(tzinfo=tz)
+
+
+def reminder_due_parts(task: Task) -> tuple[str, str]:
+    """Дата и время срока в часовом поясе пользователя."""
+    local = _local_due(task)
+    if local is None:
+        return "Без срока", ""
+    today = timezone.now().astimezone(local.tzinfo).date()
+    delta = (local.date() - today).days
+    if delta == 0:
+        day = "Сегодня"
+    elif delta == 1:
+        day = "Завтра"
+    elif delta == -1:
+        day = "Вчера"
+    else:
+        day = f"{local.day} {_MONTHS_RU[local.month - 1]}"
+    if task.is_all_day:
+        return day, ""
+    return day, local.strftime("%H:%M")
+
+
+def reminder_priority_label(task: Task) -> str:
+    return _PRIORITY_LABELS.get(task.priority, task.priority or "")
+
+
+def reminder_notification_body(task: Task) -> str:
+    """Текст уведомления: название, дата, время и приоритет."""
+    title = (task.title or "").strip() or "Задача"
+    day, clock = reminder_due_parts(task)
+    parts = [title]
+    if day and clock:
+        parts.append(f"{day}, {clock}")
+    elif day:
+        parts.append(day)
+    else:
+        parts.append("Без срока")
+    priority = reminder_priority_label(task)
+    if priority:
+        parts.append(priority)
+    return " · ".join(parts)
+
 
 def _notification_data(task: Task, *, notification_id: int | None = None) -> dict[str, str]:
     """Формирует строковые data-поля для действий mobile notification."""
+    day, clock = reminder_due_parts(task)
     payload = {
         "type": "task_reminder",
         "task_id": str(task.id),
         "title": "Напоминание о задаче",
-        "body": task.title,
+        "body": reminder_notification_body(task),
         "task_title": task.title,
+        "due_date": day,
+        "due_time": clock,
+        "priority": task.priority or "",
+        "priority_label": reminder_priority_label(task),
         "complete_action": "complete",
         "snooze_action": "snooze",
         "snooze_minutes": "10",
@@ -56,7 +134,7 @@ def create_task_reminder_inbox(task: Task) -> UserNotification:
     )
     if existing:
         existing.title = "Напоминание о задаче"
-        existing.body = task.title
+        existing.body = reminder_notification_body(task)
         existing.data = {**data, "notification_id": str(existing.id)}
         existing.save(update_fields=["title", "body", "data"])
         _ws_send(
@@ -73,7 +151,7 @@ def create_task_reminder_inbox(task: Task) -> UserNotification:
         user=task.user,
         type=UserNotification.Type.TASK_REMINDER,
         title="Напоминание о задаче",
-        body=task.title,
+        body=reminder_notification_body(task),
         data=data,
         task=task,
     )
@@ -87,7 +165,7 @@ def _message_for_device(
 ) -> messaging.Message:
     """Создаёт FCM message с high-priority и данными для lock-screen actions."""
     title = "Напоминание о задаче"
-    body = task.title
+    body = reminder_notification_body(task)
     data = _notification_data(task, notification_id=notification_id)
     # Android draws reminder actions only for data messages. A notification
     # payload is shown by the system tray and never reaches the app handler.
