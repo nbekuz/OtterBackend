@@ -477,6 +477,63 @@ class PlannerBacklogTests(TestCase):
         names = {item["original_name"] for item in response.data["attachments"]}
         self.assertEqual(names, {"a.txt", "b.txt"})
 
+    def test_create_task_multipart_accepts_json_repeat_weekdays(self):
+        """Desktop/web send repeat_weekdays as the multipart string ``[]`` with a file."""
+        from django.core.files.uploadedfile import SimpleUploadedFile
+
+        png = SimpleUploadedFile(
+            "shot.png",
+            (
+                b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01"
+                b"\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15\xc4\x89"
+                b"\x00\x00\x00\nIDATx\x9cc\x00\x01\x00\x00\x05\x00\x01"
+                b"\r\n-\xb4\x00\x00\x00\x00IEND\xaeB`\x82"
+            ),
+            content_type="image/png",
+        )
+        response = self.client.post(
+            "/api/v1/tasks/",
+            {
+                "title": "Calendar file",
+                "due_at": "2026-12-22T10:10:00+05:00",
+                "start_at": "2026-12-22T10:10:00+05:00",
+                "end_at": "2026-12-22T11:10:00+05:00",
+                "repeat_unit": "none",
+                "repeat_interval": "1",
+                "repeat_weekdays": "[]",
+                "priority": "medium",
+                "image": png,
+            },
+            format="multipart",
+        )
+        self.assertEqual(response.status_code, 201, response.data)
+        self.assertEqual(response.data["title"], "Calendar file")
+        self.assertEqual(response.data.get("repeat_weekdays") or [], [])
+
+        days = SimpleUploadedFile(
+            "days.png",
+            (
+                b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01"
+                b"\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15\xc4\x89"
+                b"\x00\x00\x00\nIDATx\x9cc\x00\x01\x00\x00\x05\x00\x01"
+                b"\r\n-\xb4\x00\x00\x00\x00IEND\xaeB`\x82"
+            ),
+            content_type="image/png",
+        )
+        weekly = self.client.post(
+            "/api/v1/tasks/",
+            {
+                "title": "Calendar weekly file",
+                "repeat_unit": "week",
+                "repeat_interval": "1",
+                "repeat_weekdays": "[1, 3]",
+                "image": days,
+            },
+            format="multipart",
+        )
+        self.assertEqual(weekly.status_code, 201, weekly.data)
+        self.assertEqual(weekly.data.get("repeat_weekdays"), [1, 3])
+
     def test_create_task_with_xlsx_as_image_field(self):
         """Excel sent as `image` must not fail create — becomes attachment."""
         from django.core.files.uploadedfile import SimpleUploadedFile

@@ -1,3 +1,4 @@
+import json
 from datetime import date, timedelta
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -47,6 +48,37 @@ def _compute_reminder_from_offset(anchor, offset):
     if offset <= 0:
         return None
     return now + timedelta(minutes=offset)
+
+
+class RepeatWeekdaysField(serializers.ListField):
+    """Accept a JSON list, repeated multipart keys, or a JSON string like ``[]``."""
+
+    @staticmethod
+    def _parse_weekday_text(text: str):
+        raw = text.strip()
+        if raw == "":
+            return []
+        if raw.startswith("["):
+            try:
+                return json.loads(raw)
+            except json.JSONDecodeError as exc:
+                raise serializers.ValidationError(
+                    "Некорректный список дней недели."
+                ) from exc
+        return [raw]
+
+    def to_internal_value(self, data):
+        # Multipart QueryDict.getlist() wraps the client's JSON text as ["[]"].
+        if isinstance(data, str):
+            data = self._parse_weekday_text(data)
+        elif (
+            isinstance(data, (list, tuple))
+            and len(data) == 1
+            and isinstance(data[0], str)
+            and data[0].strip().startswith("[")
+        ):
+            data = self._parse_weekday_text(data[0])
+        return super().to_internal_value(data)
 
 
 class UserTZDateTimeField(serializers.DateTimeField):
@@ -124,7 +156,7 @@ class TaskSerializer(serializers.ModelSerializer):
     completed_at = UserTZDateTimeField(read_only=True)
     created_at = UserTZDateTimeField(read_only=True)
     updated_at = UserTZDateTimeField(read_only=True)
-    repeat_weekdays = serializers.ListField(
+    repeat_weekdays = RepeatWeekdaysField(
         child=serializers.IntegerField(min_value=1, max_value=7),
         required=False,
         allow_null=True,
